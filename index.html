@@ -40,42 +40,10 @@
 </script>
 <style>
   html,body{margin:0}
-  #gateScreen{display:none; min-height:100vh; align-items:center; justify-content:center; flex-direction:column;
-    gap:10px; padding:24px; text-align:center; font-family:system-ui,sans-serif; background:#f6f1e7; color:#20261f}
 </style>
 
-<script>
-// Link-gated access: rotate ACCESS_KEY below and redeploy to instantly invalidate every
-// previously shared link/device. A device that already opened a correct link remembers it
-// (stored locally, not on any server) and won't be asked again -- until you rotate this key.
-// This is a deterrent against a stray/forwarded link, not real security: the source of this
-// page is visible to anyone who loads it, same as any website.
-(function(){
-  "use strict";
-  var ACCESS_KEY = "pJ61JmbjeCQLqIpxsNHz9mxi";
-  function getParam(name){
-    var m = new RegExp('[?&#]'+name+'=([^&]+)').exec(window.location.href);
-    return m ? decodeURIComponent(m[1]) : null;
-  }
-  var urlKey = getParam('key');
-  var storedKey = null;
-  try{ storedKey = localStorage.getItem('ls_access_key'); }catch(e){}
-  var ok = (urlKey === ACCESS_KEY) || (storedKey === ACCESS_KEY);
-  if(urlKey === ACCESS_KEY){
-    try{ localStorage.setItem('ls_access_key', ACCESS_KEY); }catch(e){}
-  }
-  if(!ok){
-    document.documentElement.setAttribute('data-gate','blocked');
-  }
-})();
-</script>
 </head>
 <body>
-<div id="gateScreen">
-  <div style="font-size:2rem">🔒</div>
-  <h2 style="margin:0">Access link required</h2>
-  <div style="opacity:.75; max-width:320px">This app only opens from the specific link your coach shared with you. Ask them to resend it.</div>
-</div>
 <div id="appRoot">
 <title>Lineup Studio</title>
 <style>
@@ -392,7 +360,7 @@ ol.battingorder li.dragging{opacity:.4}
 "use strict";
 // Bump this one line each time this file is published — shown bottom-right as a quick "did my
 // last change actually land" check.
-const APP_VERSION = '0.057';
+const APP_VERSION = '0.058';
 const CATS_GENERIC = ['P','C','1B','2B','3B','SS','OF'];
 // Specific mode exposes every real outfield slot. Which ones a given game actually uses is decided
 // by headcount (fieldPositionsFor/ofLabels): 8 present -> LC/RC, 9 -> LF/CF/RF, 10+ -> LF/LC/RC/RF.
@@ -2196,9 +2164,5 @@ if('serviceWorker' in navigator){
   });
 }
 </script>
-<style>
-  html[data-gate="blocked"] #appRoot{display:none}
-  html[data-gate="blocked"] #gateScreen{display:flex}
-</style>
 </body>
 </html>
