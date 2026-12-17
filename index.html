@@ -157,6 +157,7 @@ ol.battingorder li.dragging{opacity:.4}
     <label class="sub">Season/Team <select id="profileSelect" style="margin-left:6px"></select></label>
     <div class="row" style="flex-wrap:wrap">
       <button class="btn ghost small" id="newProfileBtn">+ New season/team</button>
+      <button class="btn ghost small" id="shareTeamBtn">Share this team</button>
       <button class="btn ghost small" id="deleteProfileBtn" style="color:var(--warn)">Delete this season/team</button>
     </div>
   </div>
@@ -360,7 +361,7 @@ ol.battingorder li.dragging{opacity:.4}
 "use strict";
 // Bump this one line each time this file is published — shown bottom-right as a quick "did my
 // last change actually land" check.
-const APP_VERSION = '0.058';
+const APP_VERSION = '0.059';
 const CATS_GENERIC = ['P','C','1B','2B','3B','SS','OF'];
 // Specific mode exposes every real outfield slot. Which ones a given game actually uses is decided
 // by headcount (fieldPositionsFor/ofLabels): 8 present -> LC/RC, 9 -> LF/CF/RF, 10+ -> LF/LC/RC/RF.
@@ -1753,6 +1754,86 @@ document.getElementById('deleteProfileBtn').addEventListener('click', ()=>{
     deleteProfile(appData.currentProfileId);
   });
 });
+
+// ---- Team sharing: the whole team/season (roster, rules, games) is compressed into the link's
+// #hash. Nothing goes to a server (the hash is never sent in requests); the receiver imports it
+// as a NEW team on their device, so it's a one-time copy, not a live sync.
+function b64urlFromBytes(bytes){ let bin=''; for(let i=0;i<bytes.length;i+=0x8000) bin+=String.fromCharCode.apply(null, bytes.subarray(i,i+0x8000)); return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+function bytesFromB64url(str){ const bin=atob(str.replace(/-/g,'+').replace(/_/g,'/')); const out=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) out[i]=bin.charCodeAt(i); return out; }
+async function streamBytes(bytes, Ctor){ const cs=new Ctor('deflate-raw'); const res=new Response(new Blob([bytes]).stream().pipeThrough(cs)); return new Uint8Array(await res.arrayBuffer()); }
+async function encodeTeam(profile){
+  const bytes = new TextEncoder().encode(JSON.stringify({v:1, team:profile}));
+  if(typeof CompressionStream!=='undefined'){ try{ return 'z.'+b64urlFromBytes(await streamBytes(bytes, CompressionStream)); }catch(e){} }
+  return 'j.'+b64urlFromBytes(bytes);
+}
+async function decodeTeam(code){
+  let bytes = bytesFromB64url(code.slice(2));
+  if(code.startsWith('z.')) bytes = await streamBytes(bytes, DecompressionStream);
+  const obj = JSON.parse(new TextDecoder().decode(bytes));
+  const t = obj && obj.team;
+  if(!t || !Array.isArray(t.players) || !Array.isArray(t.games) || !t.rules) throw new Error('bad team');
+  return t;
+}
+function shareBaseUrl(){ return location.origin + location.pathname; }
+async function openShareModal(){
+  const box = document.getElementById('profileModalBox');
+  const name = state.teamName || 'My Team';
+  box.innerHTML = `<div class="row" style="justify-content:space-between; margin-bottom:10px"><h2 style="margin:0">Share "${escapeAttr(name)}"</h2><button class="closeX" id="shareClose">✕</button></div>
+    <div class="sub">Sends a link with this whole team and season: roster, rules, and every game. The other person gets their own copy. Changes after that don't sync.</div>
+    <div class="sub" id="shareStatus" style="margin-top:10px">Building link…</div>`;
+  document.getElementById('profileModal').hidden = false;
+  document.getElementById('shareClose').addEventListener('click',()=>{ document.getElementById('profileModal').hidden=true; });
+  let link;
+  try{ link = shareBaseUrl() + '#team=' + await encodeTeam(state); }
+  catch(e){ document.getElementById('shareStatus').textContent = 'Could not build the link on this device.'; return; }
+  const canShare = !!navigator.share;
+  document.getElementById('shareStatus').outerHTML = `
+    <label class="sub" style="display:block; margin-top:12px">Their email<br><input type="email" id="shareEmail" style="width:100%; margin-top:4px" placeholder="coach@example.com"></label>
+    <div class="row" style="margin-top:10px; flex-wrap:wrap"><button class="btn" id="shareEmailBtn">Email link</button></div>
+    <div class="sub" style="margin-top:6px">Opens your email app with the link filled in. If the link looks cut off there, use Copy link instead.</div>
+    <div class="sub" style="margin-top:14px">Or send it another way (text, chat, to yourself for another device):</div>
+    <div class="row" style="margin-top:6px; flex-wrap:wrap"><button class="btn ghost" id="shareCopyBtn">Copy link</button>${canShare?'<button class="btn ghost" id="shareNativeBtn">Share…</button>':''}</div>
+    <div class="sub" id="shareMsg" style="margin-top:8px"></div>`;
+  const msg = t=>{ document.getElementById('shareMsg').textContent = t; };
+  const subject = `Lineup Studio team: ${name}`;
+  const body = `Here's the "${name}" team in Lineup Studio. Open this link and tap Import to add it to your app:\n\n${link}`;
+  document.getElementById('shareEmailBtn').addEventListener('click',()=>{
+    const to = document.getElementById('shareEmail').value.trim();
+    location.href = 'mailto:'+encodeURIComponent(to)+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
+  });
+  document.getElementById('shareCopyBtn').addEventListener('click', async ()=>{
+    try{ await navigator.clipboard.writeText(link); msg('Link copied.'); }
+    catch(e){ window.prompt('Copy this link:', link); }
+  });
+  if(canShare) document.getElementById('shareNativeBtn').addEventListener('click', ()=>{
+    navigator.share({title:subject, text:`Open this link and tap Import to add the "${name}" team to Lineup Studio.`, url:link}).catch(()=>{});
+  });
+}
+document.getElementById('shareTeamBtn').addEventListener('click', openShareModal);
+function importTeam(team){
+  const names = new Set(Object.values(appData.profiles).map(p=>p.teamName));
+  let n = team.teamName || 'Shared team';
+  if(names.has(n)){ const base=n; n=`${base} (shared)`; for(let i=2; names.has(n); i++) n=`${base} (shared ${i})`; }
+  team.teamName = n;
+  const id = newProfileId();
+  appData.profiles[id] = team;
+  appData.currentProfileId = id;
+  state = team;
+  save(); migrate(); fullRerender();
+}
+async function checkImportLink(){
+  const m = /[#&]team=([^&]+)/.exec(location.hash);
+  if(!m) return;
+  history.replaceState(null, '', location.pathname + location.search); // so a refresh doesn't re-prompt
+  try{
+    const team = await decodeTeam(m[1]);
+    openConfirm(`Import the team "${team.teamName||'Shared team'}" (${team.players.length} players, ${team.games.length} games)? It's added as a new team. Your existing teams aren't changed.`, ()=>importTeam(team), 'Import team');
+  }catch(e){
+    openConfirm('This share link looks broken or incomplete. Ask for it to be sent again, or use Copy link instead of email.', ()=>{}, 'OK');
+  }
+}
+checkImportLink();
+window.addEventListener('hashchange', checkImportLink); // link pasted into an already-open tab
 document.getElementById('addScheduleRowBtn').addEventListener('click',()=>{ scheduleRows.push({opponent:'',date:'',innings:6}); renderScheduleRows(); });
 document.getElementById('commitScheduleBtn').addEventListener('click',()=>{
   scheduleRows.filter(r=>r.opponent.trim()||r.date).forEach(r=>{
